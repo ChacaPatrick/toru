@@ -361,8 +361,8 @@ pub fn empty_slot(theme: &Theme) -> impl IntoElement {
         .border(theme.borders.card.width)
 }
 
-/// The theme's fill with the capture's thumbnail over it, under the caption tag. A thumbnail not
-/// loaded yet, or whose file has gone, leaves the fill showing.
+/// The theme's fill with the whole capture's thumbnail centred on it, never enlarged, under the
+/// caption tag. A thumbnail not loaded yet, or whose file has gone, leaves the fill showing.
 fn thumbnail(
     card: &Card,
     position: usize,
@@ -396,7 +396,7 @@ fn thumbnail(
         .inset_0()
         .size_full()
         .rounded(radius)
-        .object_fit(ObjectFit::Cover);
+        .object_fit(ObjectFit::ScaleDown);
 
     div()
         .id("thumb")

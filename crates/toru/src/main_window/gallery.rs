@@ -1753,14 +1753,13 @@ fn physical_width(width: Pixels, scale: f32) -> u32 {
 
 /// How wide a `width`×`height` picture's thumbnail has to be to stay sharp on a card, and no
 /// wider, since GPU memory grows quickly with it (`docs/spikes.md` §1.3): the widest card in
-/// physical pixels, or, for a picture so wide that it would then be shorter than a card's
-/// thumbnail, which it fills, wide enough to be that tall. The store never makes a thumbnail
-/// wider than its picture.
+/// physical pixels, or, for a picture taller than that leaves room for, the width at which it
+/// is a card's thumbnail tall. The store never makes a thumbnail wider than its picture.
 fn thumbnail_width_for((width, height): (u32, u32), scale: f32) -> u32 {
     let widest_card = physical_width(px(MAX_CARD_WIDTH), scale);
     let thumb_height = u64::from(physical_width(px(card::THUMB_HEIGHT), scale));
-    let fills_height = (thumb_height * u64::from(width)).div_ceil(u64::from(height.max(1)));
-    widest_card.max(u32::try_from(fills_height).unwrap_or(u32::MAX))
+    let fits_height = (thumb_height * u64::from(width)).div_ceil(u64::from(height.max(1)));
+    widest_card.min(u32::try_from(fits_height).unwrap_or(u32::MAX).max(1))
 }
 
 /// Whether a search for `query`, already lower-cased and trimmed, lets a card called `name`
@@ -1928,24 +1927,32 @@ mod tests {
                 (MIN_CARD_WIDTH..=MAX_CARD_WIDTH).contains(&card),
                 "{width:?}: {columns} columns of {card}"
             );
-            // What is stored is never narrower than the card, so no thumbnail is stretched.
-            for scale in [1., 1.25, 1.5, 2.] {
-                let stored = thumbnail_width_for((3840, 2160), scale);
-                assert!(stored as f32 >= card * scale, "{width:?} at {scale}");
+            // What is stored is never narrower than the card shows it, so no thumbnail is
+            // stretched.
+            for (w, h) in [(3840, 2160), (8000, 300), (600, 1000)] {
+                let shown = card.min(card::THUMB_HEIGHT * w as f32 / h as f32);
+                for scale in [1., 1.25, 1.5, 2.] {
+                    let stored = thumbnail_width_for((w, h), scale);
+                    assert!(
+                        stored as f32 >= shown * scale,
+                        "{width:?}, {w}×{h} at {scale}"
+                    );
+                }
             }
         }
     }
 
     #[test]
-    fn a_wide_picture_gets_a_thumbnail_tall_enough_to_fill_the_card() {
-        // Most pictures: the widest card.
-        assert_eq!(thumbnail_width_for((1920, 1080), 1.), 410);
-        assert_eq!(thumbnail_width_for((800, 1000), 1.5), 615);
-        // A strip 12 times as wide as it is tall fills the 140px thumbnail at 1680 wide.
-        assert_eq!(thumbnail_width_for((1200, 100), 1.), 1680);
-        assert_eq!(thumbnail_width_for((1200, 100), 2.), 3360);
-        // A picture with no height can't divide by it.
-        assert_eq!(thumbnail_width_for((10, 0), 1.), 1400);
+    fn a_thumbnail_is_only_as_wide_as_the_whole_picture_shows_on_a_card() {
+        // A wide picture: the widest card.
+        assert_eq!(thumbnail_width_for((1200, 100), 1.), 410);
+        assert_eq!(thumbnail_width_for((1200, 100), 2.), 820);
+        // Others: as wide as they are at the 140px thumbnail's height.
+        assert_eq!(thumbnail_width_for((1920, 1080), 1.), 249);
+        assert_eq!(thumbnail_width_for((800, 1000), 1.5), 168);
+        // A picture with no height can't divide by it, and one too tall for a pixel keeps one.
+        assert_eq!(thumbnail_width_for((10, 0), 1.), 410);
+        assert_eq!(thumbnail_width_for((1, 100_000), 1.), 1);
     }
 
     /// The listed cards of groups of these sizes laid out `columns` across, as `shown` gives
