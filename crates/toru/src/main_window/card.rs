@@ -22,8 +22,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, MouseDownEvent, ObjectFit, Pixels,
-    RetainAllImageCache, Role, Stateful, Window, div, img, linear_color_stop, linear_gradient,
-    prelude::*, px,
+    RetainAllImageCache, Role, Size, Stateful, Window, div, img, linear_color_stop,
+    linear_gradient, prelude::*, px, size,
 };
 use toru_core::time::LocalDate;
 
@@ -56,6 +56,8 @@ pub struct Layout {
     pub height: Pixels,
     /// A saved card's row has no room for Open folder's label, so it is a folder icon.
     pub open_folder_icon: bool,
+    /// Inside the thumbnail's border.
+    pub thumb_area: Size<Pixels>,
 }
 
 /// The cards' layout at `card_width`, from the theme. The lower row is one button tall, since
@@ -72,6 +74,10 @@ pub fn layout(card_width: Pixels, theme: &Theme, window: &Window) -> Layout {
         height: border * 2.
             + px(PADDING * 2. + THUMB_HEIGHT + GAP + NAME_HEIGHT + GAP + BUTTON_SMALL_HEIGHT),
         open_folder_icon: saved_row > inner,
+        thumb_area: size(
+            inner - theme.borders.thumb.width * 2.,
+            px(THUMB_HEIGHT) - theme.borders.thumb.width * 2.,
+        ),
     }
 }
 
@@ -141,6 +147,7 @@ pub struct State {
     pub select_mode: bool,
     pub selected: bool,
     pub open_folder_icon: bool,
+    pub thumb_area: Size<Pixels>,
 }
 
 /// `position` is the card's place in its group, which chooses among the look's thumbnail fills.
@@ -160,6 +167,7 @@ pub fn render(
         select_mode,
         selected,
         open_folder_icon,
+        thumb_area,
     } = state;
     let focus = card.focus.clone().tab_stop(active);
     let theme = cx.theme();
@@ -320,14 +328,15 @@ pub fn render(
             // A double-click on the thumbnail opens the editor (DESIGN.md §5), outside select
             // mode, where every click is a press (§4) and Enter opens (§7). Any other click
             // goes on to the card.
-            thumbnail(card, position, today, size, thumbnails, theme, cx).on_click(
-                move |event, window, cx| {
-                    if event.click_count() == 2 && !select_mode {
-                        cx.stop_propagation();
-                        open_editor_by_click(window, cx);
-                    }
-                },
-            ),
+            thumbnail(
+                card, position, today, size, thumb_area, thumbnails, window, theme, cx,
+            )
+            .on_click(move |event, window, cx| {
+                if event.click_count() == 2 && !select_mode {
+                    cx.stop_propagation();
+                    open_editor_by_click(window, cx);
+                }
+            }),
         )
         .child(
             TextField::new(&card.name, "Screenshot name")
@@ -361,14 +370,17 @@ pub fn empty_slot(theme: &Theme) -> impl IntoElement {
         .border(theme.borders.card.width)
 }
 
-/// The theme's fill with the whole capture's thumbnail centred on it, never enlarged, under the
-/// caption tag. A thumbnail not loaded yet, or whose file has gone, leaves the fill showing.
+/// The theme's fill with the whole capture's thumbnail centred on it, under the caption tag. A
+/// thumbnail not loaded yet, or whose file has gone, leaves the fill showing.
+#[allow(clippy::too_many_arguments)]
 fn thumbnail(
     card: &Card,
     position: usize,
     today: LocalDate,
     size: String,
+    area: Size<Pixels>,
     thumbnails: &Entity<RetainAllImageCache>,
+    window: &Window,
     theme: &Theme,
     cx: &App,
 ) -> Stateful<Div> {
@@ -390,13 +402,26 @@ fn thumbnail(
         linear_color_stop(c.thumb_shade, 1.),
     );
     let tag = theme.type_scale.tag;
-    let image = img(card.files.thumbnail.clone())
-        .image_cache(thumbnails)
+    let picture = (card.capture.width, card.capture.height);
+    let shown = shown_size(picture, area, window.scale_factor());
+    // Only a picture that reaches the strip's rounded corners needs its own rounded to match.
+    let reaches_corners =
+        (area.width - shown.width) / 2. < radius && (area.height - shown.height) / 2. < radius;
+    let image = div()
         .absolute()
         .inset_0()
-        .size_full()
-        .rounded(radius)
-        .object_fit(ObjectFit::ScaleDown);
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            img(card.files.thumbnail.clone())
+                .image_cache(thumbnails)
+                .flex_none()
+                .w(shown.width)
+                .h(shown.height)
+                .when(reaches_corners, |image| image.rounded(radius))
+                .object_fit(ObjectFit::Contain),
+        );
 
     div()
         .id("thumb")
@@ -442,11 +467,40 @@ fn thumbnail(
         )
 }
 
+/// The whole `width`×`height` picture at its own size on a display at `scale`, shrunk to fit
+/// `area` and never enlarged, so a small capture stays sharp.
+fn shown_size((width, height): (u32, u32), area: Size<Pixels>, scale: f32) -> Size<Pixels> {
+    let natural = size(width.max(1) as f32 / scale, height.max(1) as f32 / scale);
+    let fit = (f32::from(area.width) / natural.width)
+        .min(f32::from(area.height) / natural.height)
+        .min(1.);
+    size(px(natural.width * fit), px(natural.height * fit))
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::{Bounds, KeyboardButton, KeyboardClickEvent, MouseClickEvent};
 
     use super::*;
+
+    #[test]
+    fn a_thumbnail_shows_the_whole_picture_and_never_enlarges_it() {
+        let area = size(px(282.), px(140.));
+        let shown = |picture, scale| {
+            let shown = shown_size(picture, area, scale);
+            (f32::from(shown.width), f32::from(shown.height))
+        };
+        // Bigger than the strip: as big as fits, whatever its shape.
+        assert_eq!(shown((1920, 1080), 1.), (140. * 1920. / 1080., 140.));
+        assert_eq!(shown((1280, 200), 1.), (282., 282. * 200. / 1280.));
+        assert_eq!(shown((600, 1000), 2.), (84., 140.));
+        // Smaller: one picture pixel to one screen pixel, at any display scale.
+        assert_eq!(shown((200, 100), 1.), (200., 100.));
+        assert_eq!(shown((200, 100), 2.), (100., 50.));
+        assert_eq!(shown((300, 120), 1.5), (200., 80.));
+        // A picture with no size still has one to divide by.
+        assert_eq!(shown((0, 0), 1.), (1., 1.));
+    }
 
     #[test]
     fn a_key_released_on_a_card_is_not_a_second_press() {

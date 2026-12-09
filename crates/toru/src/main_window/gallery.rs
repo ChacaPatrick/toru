@@ -280,6 +280,7 @@ impl Gallery {
             card_layout: card::Layout {
                 height: px(0.),
                 open_folder_icon: false,
+                thumb_area: size(px(0.), px(0.)),
             },
             empty: false,
             region_shortcut: None,
@@ -1240,6 +1241,7 @@ impl Gallery {
                                 select_mode: self.select_mode,
                                 selected: self.selection.contains(card.id),
                                 open_folder_icon: self.card_layout.open_folder_icon,
+                                thumb_area: self.card_layout.thumb_area,
                             },
                             &self.thumbnails,
                             window,
